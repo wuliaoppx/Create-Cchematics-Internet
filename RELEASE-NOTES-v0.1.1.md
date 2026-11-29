@@ -43,7 +43,13 @@ export」引起，而不是 YACL 本身有问题。
 
 - `build.ps1` / `build1201.ps1` 不再写死 `D:\mc\...`：支持 `-McDir` / `-Instance`，
   不传就自动在 `%APPDATA%\.minecraft`、`~\.minecraft`、`D:\mc\.minecraft` 里找带对应版本的实例。
-- `build1201.ps1` 的 CyberGoggles 变成可选（只影响重映射的继承链宽度）。
+- 1.20.1 侧的映射前置物以前必须手工预生成（全在 gitignore 的 `build/` 下，换台机器就编不出来）。
+  新增 `tools1201/bootstrap.ps1`：从 Mojang / Forge maven 拉 `client.jar`、`client_mappings`、
+  `mcp_config`，跑 `MakeMappings.py` 与 `TsrgRemap` 生成 `mojmap.tsrg` / `toSrg.tsrg` /
+  `mc-1.20.1-mojmap.jar`；`build1201.ps1` 发现缺就直接调用它，`Reobf` 也会自动编译。
+- catnip（`ponder-catnip.jar`）现在由脚本从 Create jar 的 `META-INF/jarjar/` 里自动解出，
+  不再需要手工放一份。CyberGoggles 变成可选（只影响重映射的继承链宽度）。
+- 两个 jar 现在都是**可复现构建**：同样源码 + 同样实例 = 同样的 SHA256（zip 条目时间戳固定）。
 - 修正 1.20.1 侧 `mods.toml` 里 Create 的依赖区间（原写 `[0.5.1,)`，实际要 6.0.8）。
 
 ## 下载
@@ -60,7 +66,7 @@ export」引起，而不是 YACL 本身有问题。
 
 ```
 1DCBF3AA0E1F92194213DB824B904521622FBF7BCB13F26F6DBC7DEC7A540993  schematicsinternet-1.21.1-0.1.1.jar
-A903F8C72477F7E950DEB247D95590FAECB481A181F493C416B6C828FF674FB8  schematicsinternet-1.20.1-0.1.1.jar
+AFD31E946F5C881AD838D5262D41E85E51E9A0A42BC322FC85E53FA805BF7BD5  schematicsinternet-1.20.1-0.1.1.jar
 ```
 
 ## 已知限制
@@ -87,4 +93,4 @@ Java 21) and 1.20.1 (Forge, Java 17): 0.1.0 crashes at module resolution, 0.1.1 
 `build.ps1 -ShadeTest` now runs a real WebP decode against the packaged jar so this cannot regress
 silently.
 
-Build scripts no longer hardcode paths (`-McDir` / `-Instance`, plus auto-discovery).
+Build scripts no longer hardcode paths (`-McDir` / `-Instance`, plus auto-discovery), the 1.20.1 side bootstraps its mapping artifacts from public sources (`tools1201/bootstrap.ps1`), and both jars are byte-for-byte reproducible.

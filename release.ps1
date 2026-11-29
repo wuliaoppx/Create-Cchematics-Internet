@@ -14,7 +14,7 @@ param(
     [string]$Tag = "v0.1.0",
     [switch]$Release,
     [string]$Token = $env:GITHUB_TOKEN,
-    [string]$Proxy = "http://127.0.0.1:7890"
+    [string]$Proxy = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -39,7 +39,7 @@ if ($LASTEXITCODE -ne 0) { throw "推送失败：检查网络/凭据。可在浏
 Write-Host "==> 3/4 tag $Tag" -ForegroundColor Cyan
 $exists = git tag -l $Tag
 if (-not $exists) {
-    git tag -a $Tag -m "schematicsinternet 0.1.0"
+    git tag -a $Tag -m "schematicsinternet $($Tag.TrimStart('v'))"
 }
 git push origin $Tag
 if ($LASTEXITCODE -ne 0) { throw "tag 推送失败" }
@@ -61,20 +61,21 @@ $headers = @{
     "User-Agent"           = "schematicsinternet-release-script"
     "X-GitHub-Api-Version" = "2022-11-28"
 }
-$notesFile = Join-Path $root "RELEASE-NOTES-v0.1.0.md"
-$body = @{
-    tag_name         = $Tag
-    target_commitish = "main"
-    name             = "schematicsinternet 0.1.0"
-    body             = (Get-Content $notesFile -Raw -Encoding UTF8)
-    draft            = $false
-    prerelease       = $false
-} | ConvertTo-Json -Depth 4
+$notesFile = Join-Path $root ("RELEASE-NOTES-" + $Tag + ".md")
+if (-not (Test-Path $notesFile)) { throw "找不到 release 说明：$notesFile" }
+# 用 .NET 显式按 UTF-8 读：Get-Content -Raw -Encoding UTF8 在 Windows PowerShell 5.1 上
+# 处理中文正文时会把内容塞成 JSON 字符串后触发 422（GitHub 认为 body 非法）。
+$notes = [System.IO.File]::ReadAllText($notesFile, [System.Text.Encoding]::UTF8)
+$payload = "{""tag_name"":$(ConvertTo-Json $Tag),""target_commitish"":""main""," +
+           """name"":$(ConvertTo-Json ("schematicsinternet " + $Tag.TrimStart('v')))," +
+           """draft"":false,""prerelease"":false,""body"":$(ConvertTo-Json $notes)}"
+$payloadBytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
 
 try {
-    $rel = Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$repo/releases" -Headers $headers -Body $body -ContentType "application/json"
+    $rel = Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$repo/releases" `
+        -Headers $headers -Body $payloadBytes -ContentType "application/json"
 } catch {
-    # 已存在同名 release（409）：改成按 tag 查出来复用
+    # 已存在同名 release（422/409）：改成按 tag 查出来复用
     $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/tags/$Tag" -Headers $headers
     Write-Host "已有 Release，复用：$($rel.html_url)" -ForegroundColor Yellow
 }

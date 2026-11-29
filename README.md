@@ -240,6 +240,7 @@ cms-blueprints/
 ```
 cms-blueprints/
 ├─ tools1201/                       重映射管线
+│  ├─ bootstrap.ps1                 从 Mojang / Forge maven 拉齐映射前置物（换机器必跑，脚本会自动调用）
 │  ├─ MakeMappings.py               proguard + tsrg2 → 4 份映射
 │  ├─ TsrgRemap.java                官方 client jar → 可读名（javac 用）
 │  ├─ Reobf.java                    编译产物 → SRG（沿继承链传播）
@@ -312,6 +313,11 @@ cms-blueprints/
     `-McDir` / `-Instance`，不传就在 `%APPDATA%\.minecraft`、`~\.minecraft`、`D:\mc\.minecraft`
     等常见位置里自动找带对应版本的实例；`build1201.ps1` 的 CyberGoggles 变成可选
     （只影响重映射的继承链宽度，缺了也能编）。
+  - 1.20.1 的**映射前置物**以前只能手工预生成（全在 gitignore 的 `build/` 下，换机器就编不出来）。
+    新增 `tools1201/bootstrap.ps1` 从 Mojang / Forge maven 拉齐 `client.jar`、`client_mappings`、
+    `mcp_config`，生成 `mojmap.tsrg` / `toSrg.tsrg` / `mc-1.20.1-mojmap.jar`；`build1201.ps1`
+    缺前置物时会自己调用它，`Reobf` 与 catnip 也都由脚本自动准备。
+  - 两个 jar 都是**可复现构建**（固定 zip 条目时间戳）：同样源码 + 同样实例 = 同样 SHA256。
   - 修正 1.20.1 侧 `mods.toml` 里 Create 的依赖区间（原写 `[0.5.1,)`，实际要 6.0.8）。
 
 - **0.1.0**
@@ -347,10 +353,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build1201.ps1 -CompileOnly
 
 | 步骤 | 工具 | 作用 |
 |---|---|---|
-| 1 | `tools1201/MakeMappings.py` | 由 Mojang `client_mappings`（proguard）+ Forge `mappings-1.20.1.tsrg`（tsrg2）生成 4 份映射 |
+| 1 | `tools1201/MakeMappings.py` | 由 Mojang `client_mappings`（proguard）+ Forge `mcp_config` 里的 `joined.tsrg`（tsrg2）生成 4 份映射 |
 | 2 | `tools1201/TsrgRemap.java` | 把官方 client jar 重映射成可读名（`build/1201/mc-1.20.1-mojmap.jar`），供 javac 用 |
 | 3 | `tools1201/Reobf.java` | 编译产物 → SRG（**沿继承链传播**，接口里的 `mouseClicked`→`m_6375_` 这类也能命中） |
 | 4 | `build1201.ps1` | 组 classpath、`--release 17`、重映射、打 jar、装实例 |
+
+前三步的**输入与产物全部可以自动获得**：`tools1201/bootstrap.ps1` 会从
+Mojang（`client.jar` + `client_mappings`）与 Forge maven（`mcp_config`）拉齐，跑第 1、2 步；
+`build1201.ps1` 发现 `build/1201/` 里缺前置物时会自己调用它。`Reobf` 也会按需编译，
+catnip 从 Create jar 的 `META-INF/jarjar/` 里自动解出。唯一必须有本机实例的只有
+`forge-1.20.1-47.4.28-client.jar`（Forge 安装器生成，maven 上没有）。
+
+```powershell
+# 只想单独准备映射前置物（一般不用手动跑，build1201.ps1 会自动调）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools1201\bootstrap.ps1 -McDir D:\mc\.minecraft
+```
 
 `javac` 编译可读名时用 `mc-1.20.1-mojmap.jar`，重映射时把 `mc-1.20.1-mojmap.jar`、`forge-client-named.jar`、
 `create-1.20.1-6.0.8.jar` 一起作为继承链来源传给 `Reobf`。

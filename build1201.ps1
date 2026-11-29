@@ -63,6 +63,8 @@ $java = "java"
 function Log($m) { Write-Host "[1201] $m" }
 
 # ---------- 1. 组 classpath ----------
+$forgeVer = "1.20.1-47.4.28"
+
 $cp = New-Object System.Collections.Generic.List[string]
 
 # 1.1 版本 JSON 里的依赖库（跳过原版 client jar —— 用我们重映射过的可读名版本替代）
@@ -79,13 +81,16 @@ foreach ($lib in $json.libraries) {
 $mcMojmap = Join-Path $m1201 "mc-1.20.1-mojmap.jar"
 $forgeNamed = Join-Path $m1201 "forge-client-named.jar"
 foreach ($p in @($mcMojmap, $forgeNamed)) {
-    if (-not (Test-Path $p)) { throw "缺少 $p（先跑 tools1201 的映射生成）" }
+    if (-not (Test-Path $p)) {
+        Log "缺少 $(Split-Path $p -Leaf)，自动跑 tools1201\bootstrap.ps1 拉齐映射"
+        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "tools1201\bootstrap.ps1") -McDir $McDir -ForgeVer $forgeVer
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $p)) { throw "自动生成映射失败，见上面的 bootstrap 输出" }
+    }
     $cp.Add($p)
 }
 
 # 1.2b Forge 框架本体（这个整合包版本的 JSON 里没列，必须手动补，
 #      否则 net.minecraftforge.fml.common / client.event 全部找不到）
-$forgeVer = "1.20.1-47.4.28"
 foreach ($a in @("forge/$forgeVer/forge-$forgeVer-universal.jar",
                  "fmlcore/$forgeVer/fmlcore-$forgeVer.jar",
                  "javafmllanguage/$forgeVer/javafmllanguage-$forgeVer.jar",
@@ -121,13 +126,26 @@ if ($gogglesJar -and (Test-Path $gogglesJar)) {
 # 1.4 内置 WebP 解码器（编译期需要 ImageIO API 已在 JDK 里，这里只是保持一致）
 Get-ChildItem (Join-Path $root "lib\webp") -Filter *.jar | ForEach-Object { $cp.Add($_.FullName) }
 
-# 1.5 catnip（1.20.1 里被 jarjar 进 create，编译期要单独一份解压出来的）
-#     create jar 内 META-INF/jarjar/*.jar 里含 net/createmod/catnip/**
+# 1.5 catnip：1.20.1 的 Create 把 net.createmod.catnip.** jarjar 进了自己的 jar，
+#     编译期需要单独一份解压出来的 jar（SchematicPreviewPanel 用 UIRenderHelper / SchematicLevel）。
 $catnipJar = Join-Path $m1201 "ponder-catnip.jar"
+if (-not (Test-Path $catnipJar)) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $czip = [System.IO.Compression.ZipFile]::OpenRead($createJar)
+    try {
+        $pe = $czip.Entries | Where-Object { $_.FullName -match '^META-INF/jarjar/ponder-.*\.jar$' } | Select-Object -First 1
+        if ($pe) {
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($pe, $catnipJar, $true)
+            Log "catnip：从 $(Split-Path $createJar -Leaf) 解出 $(Split-Path $catnipJar -Leaf)"
+        }
+    } finally {
+        $czip.Dispose()
+    }
+}
 if (Test-Path $catnipJar) {
     $cp.Add($catnipJar)
 } else {
-    Log "警告：缺少 catnip 提取包 $catnipJar（SchematicPreviewPanel 会编译失败）"
+    throw "Create jar 里没有 META-INF/jarjar/ponder-*.jar（拿不到 catnip），无法编译"
 }
 
 $cpStr = ($cp -join ";")
@@ -171,6 +189,15 @@ $asmJars = Get-ChildItem (Join-Path $libsRoot "org\ow2\asm") -Recurse -Filter *.
     Where-Object { $_.FullName -match '9\.9\.1' } |
     ForEach-Object { $_.FullName }
 if (-not $asmJars) { throw "找不到 ASM 9.9.1（Reobf 需要）" }
+
+# Reobf 是仓库里的源码（tools1201/Reobf.java），先编出来；换机器靠这一步，不需要预生成产物
+if (-not (Test-Path (Join-Path $toolClasses "Reobf.class"))) {
+    New-Item -ItemType Directory -Force -Path $toolClasses | Out-Null
+    Log "编译 tools1201/Reobf.java"
+    & $javac -encoding UTF-8 --release 17 -nowarn -proc:none -cp ($asmJars -join ";") `
+        -d $toolClasses (Join-Path $root "tools1201\Reobf.java")
+    if ($LASTEXITCODE -ne 0) { throw "Reobf 编译失败" }
+}
 $reobfCp = (@($toolClasses) + $asmJars) -join ";"
 & $java "-Dfile.encoding=UTF-8" "-cp" $reobfCp "Reobf" $toSrg $classesDir $aux $remapped
 if ($LASTEXITCODE -ne 0) { throw "Reobf 失败（exit $LASTEXITCODE）" }
@@ -243,9 +270,12 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::Open($jarPath, [System.IO.Compression.ZipArchiveMode]::Create)
 try {
     $stageTrim = $stage.TrimEnd('\').Length + 1
-    Get-ChildItem $stage -Recurse -File | ForEach-Object {
+    # 固定时间戳：条目时间来自 staging 文件的写入时刻，不固定的话同样的源码会产出不同 SHA256
+    $fixed = [DateTimeOffset]::new(1980, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
+    Get-ChildItem $stage -Recurse -File | Sort-Object FullName | ForEach-Object {
         $rel = $_.FullName.Substring($stageTrim).Replace('\', '/')
         $entry = $zip.CreateEntry($rel, [System.IO.Compression.CompressionLevel]::Optimal)
+        $entry.LastWriteTime = $fixed
         $es = $entry.Open()
         $fs = [System.IO.File]::OpenRead($_.FullName)
         try { $fs.CopyTo($es) } finally { $fs.Dispose(); $es.Dispose() }
