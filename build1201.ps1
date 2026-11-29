@@ -1,23 +1,61 @@
 ﻿# 1.20.1 Forge 构建脚本（与 build.ps1 分开，避免两套 classpath 互相干扰）
 # 用法： powershell -NoProfile -ExecutionPolicy Bypass -File .\build1201.ps1
 #        powershell -NoProfile -ExecutionPolicy Bypass -File .\build1201.ps1 -NoInstall
+#
+# 路径全部可以通过参数覆盖，默认值按「本机装了 Prism/HMCL 的常见布局」猜测：
+#   1) 显式给 -McDir / -Instance（推荐，换机器只改这一处）
+#   2) 不给就让脚本自己在 .minecraft/versions 下找 1.20.1 + Forge 的那个实例
 param(
     [switch]$NoInstall,
-    [switch]$CompileOnly
+    [switch]$CompileOnly,
+    [string]$McDir = "",
+    [string]$Instance = ""
 )
 
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
-$modsDir = "D:\mc\.minecraft\versions\1.20.1-Forge_47.4.28\mods"
-$verJson = "D:\mc\.minecraft\versions\1.20.1-Forge_47.4.28\1.20.1-Forge_47.4.28.json"
-$libsRoot = "D:\mc\.minecraft\libraries"
 $m1201 = Join-Path $root "build\1201"
 $srcDir = Join-Path $root "src1201\java"
 $resDir = Join-Path $root "src1201\resources"
 $classesDir = Join-Path $m1201 "classes"
 $toolClasses = Join-Path $m1201 "tools-classes"
-$jarName = "schematicsinternet-1.20.1-0.1.0.jar"
+$jarName = "schematicsinternet-1.20.1-0.1.1.jar"
 $jarPath = Join-Path $m1201 $jarName
+
+# ---------- 0. 定位实例（不再硬编码 D:\mc） ----------
+if (-not $McDir) {
+    foreach ($guess in @(
+            (Join-Path $env:APPDATA ".minecraft"),
+            (Join-Path $env:USERPROFILE ".minecraft"),
+            (Join-Path $env:USERPROFILE "AppData\Roaming\.minecraft"),
+            "D:\mc\.minecraft", "C:\mc\.minecraft", "/mc/.minecraft"
+        )) {
+        if (Test-Path (Join-Path $guess "libraries")) { $McDir = $guess; break }
+    }
+}
+if (-not $McDir -or -not (Test-Path (Join-Path $McDir "libraries"))) {
+    throw "找不到 Minecraft 目录（libraries 不存在）。请用 -McDir <你的 .minecraft 路径> 指定"
+}
+$libsRoot = Join-Path $McDir "libraries"
+
+$versionsDir = Join-Path $McDir "versions"
+if (-not $Instance) {
+    $cand = Get-ChildItem $versionsDir -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '1\.20\.1' -and (Test-Path (Join-Path $_.FullName "mods")) } |
+        Sort-Object Name | Select-Object -First 1
+    if (-not $cand) {
+        $cand = Get-ChildItem $versionsDir -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '1\.20\.1' } | Sort-Object Name | Select-Object -First 1
+    }
+    if (-not $cand) { throw "在 $versionsDir 下找不到 1.20.1 实例，请用 -Instance 指定" }
+    $Instance = $cand.Name
+}
+$versionDir = Join-Path $versionsDir $Instance
+$verJson = Get-ChildItem $versionDir -Filter "*.json" -ErrorAction SilentlyContinue |
+    Sort-Object Name | Select-Object -First 1
+if (-not $verJson) { throw "实例 $Instance 下没有版本 json" }
+$verJson = $verJson.FullName
+$modsDir = Join-Path $versionDir "mods"
 
 $javac = "javac"    # Zulu 21 / JDK 21 在 PATH 上，用 --release 17 产出 1.20.1 需要的字节码
 $java = "java"
@@ -59,11 +97,25 @@ foreach ($a in @("forge/$forgeVer/forge-$forgeVer-universal.jar",
 }
 
 # 1.3 目标模组
+#     Create 是必需的；CyberGoggles 只在「重映射继承链」里当辅助来源，缺了也能编。
 $createJar = Join-Path $modsDir "create-1.20.1-6.0.8.jar"
+if (-not (Test-Path $createJar)) {
+    throw "缺少 $createJar（1.20.1 版需要 Create 6.0.8，丢进实例 mods 即可）"
+}
+$cp.Add($createJar)
+
 $gogglesJar = Join-Path $modsDir "CreateCyberGoggles-1.20.1-7.2.3-Forge.jar"
-foreach ($p in @($createJar, $gogglesJar)) {
-    if (-not (Test-Path $p)) { throw "缺少 $p" }
-    $cp.Add($p)
+if (-not (Test-Path $gogglesJar)) {
+    $gogglesJar = Get-ChildItem $modsDir -Filter "*CyberGoggles*.jar" -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending | Select-Object -First 1
+    if ($gogglesJar) { $gogglesJar = $gogglesJar.FullName }
+}
+if ($gogglesJar -and (Test-Path $gogglesJar)) {
+    $cp.Add($gogglesJar)
+    Log "CyberGoggles：$(Split-Path $gogglesJar -Leaf)"
+} else {
+    $gogglesJar = $null
+    Log "提示：没找到 CreateCyberGoggles（可选，只影响重映射的继承链宽度）"
 }
 
 # 1.4 内置 WebP 解码器（编译期需要 ImageIO API 已在 JDK 里，这里只是保持一致）
@@ -108,7 +160,9 @@ if ($CompileOnly) { Log "仅编译模式，结束"; return }
 # ---------- 3. 重映射（可读名 → SRG 成员名，类名保持不变） ----------
 $toSrg = Join-Path $m1201 "toSrg.tsrg"
 if (-not (Test-Path $toSrg)) { throw "缺少 $toSrg" }
-$aux = @($forgeNamed, $mcMojmap, $createJar, $gogglesJar, $catnipJar) -join ";"
+$auxList = @($forgeNamed, $mcMojmap, $createJar, $catnipJar)
+if ($gogglesJar) { $auxList += $gogglesJar }
+$aux = ($auxList | Where-Object { $_ -and (Test-Path $_) }) -join ";"
 $remapped = Join-Path $m1201 "remapped.jar"
 if (Test-Path $remapped) { Remove-Item $remapped -Force }
 Log "重映射（含继承链传播）"
@@ -147,10 +201,34 @@ Extract-Jar $remapped $stage
 # 4.2 资源（mods.toml 等）
 Copy-Item (Join-Path $resDir "*") $stage -Recurse -Force
 
-# 4.3 内置 WebP 解码器：按 Name 降序解压，保证 imageio-webp 的 services 最后写入
-Get-ChildItem (Join-Path $root "lib\webp") -Filter *.jar |
-    Sort-Object Name -Descending |
-    ForEach-Object { Extract-Jar $_.FullName $stage }
+# 4.3 内置 WebP 解码器：**重定位**后合进 jar（不能直接摊进根目录）
+#     1.20.1 Forge 同样把 mod jar 当 JPMS 自动模块并 export 全部包；别的模组（YACL / Fragmentum
+#     那条线）也会自带 TwelveMonkeys，不搬包名就会在模块解析期直接崩：
+#     ResolutionException: Modules schematicsinternet and com.twelvemonkeys.imageio.core
+#       export package com.twelvemonkeys.imageio.color ...
+#     注意：这一步必须在 Reobf 之后，否则搬过名的类还得再过一遍重映射。
+$shadeFrom = "com.twelvemonkeys"
+$shadeTo = "dev.cmsbp.shaded.twelvemonkeys"
+$webpJars1201 = Get-ChildItem (Join-Path $root "lib\webp") -Filter *.jar
+if ($webpJars1201.Count -gt 0) {
+    $toolsOut = Join-Path $m1201 "tools-classes"
+    New-Item -ItemType Directory -Force -Path $toolsOut | Out-Null
+    & $javac -encoding UTF-8 --release 17 -nowarn -proc:none -cp ($asmJars -join ";") `
+        -d $toolsOut (Join-Path $root "tools\JarShade.java")
+    if ($LASTEXITCODE -ne 0) { throw "JarShade 编译失败" }
+    $shaded = Join-Path $m1201 "shaded.jar"
+    & $java -cp (@($toolsOut) + $asmJars -join ";") buildtools.JarShade `
+        (Join-Path $root "lib\webp") $stage $shaded $shadeFrom $shadeTo
+    if ($LASTEXITCODE -ne 0) { throw "JarShade 合并失败" }
+    Remove-Item $stage -Recurse -Force
+    New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    Extract-Jar $shaded $stage
+    Remove-Item $shaded -Force
+    # 重定位后的类名是 dev.cmsbp.shaded.*，与 SRG 重映射无关；再补一次 resources
+    Copy-Item (Join-Path $resDir "*") $stage -Recurse -Force
+} else {
+    Write-Warning "lib\webp 里没有解码器 jar，封面图将无法显示"
+}
 
 # 4.4 去掉 jar 里不该有的签名/元信息
 Get-ChildItem $stage -Recurse -Filter "*.SF" | Remove-Item -Force

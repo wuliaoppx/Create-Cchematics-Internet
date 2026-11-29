@@ -4,7 +4,7 @@ license="MIT"
 
 [[mods]]
 modId="schematicsinternet"
-version="0.1.0"
+version="0.1.1"
 logoFile="assets/schematicsinternet/icon.png"
 displayName="机械动力：蓝图互联网"
 authors="wuliao"

@@ -6,7 +6,7 @@
 
 **中文** ｜ [English](#english)
 
-> 其他平台版本：[`README-CurseForge.md`](README-CurseForge.md)（模组平台，英文优先）·[`README-mcmod.txt`](README-mcmod.txt)（MC百科，纯中文纯文本）
+> 其他平台版本：`README-CurseForge.md`（模组平台，英文优先）·`README-mcmod.txt`（MC百科，纯中文纯文本）——这两份随 release 附件分发，不放在仓库里。
 
 给 Minecraft **1.21.1 + NeoForge 21.1.265 + Create 6.0.10** 用的小模组：在机械动力的**图纸桌（Schematic Table）**面板上方加三个按钮，
 点开就能浏览蓝图站、翻页、搜关键词、看详情，把蓝图**下载到 `schematics/`**；非 Create 格式的会自动转成结构 `.nbt`，
@@ -32,17 +32,27 @@
 （`curl (35)`），NeoGradle / ModDevGradle 那套 MDK 流程走不通。
 
 > **克隆前请注意**：这样构建需要本机有一份完整的 Minecraft + NeoForge/Forge 实例，
-> 并能读到它的 `versions/<版本>/<版本>.json` 和 `libraries/`。
-> `build.ps1` 顶部的 `$McDir`、`build1201.ps1` 顶部的 `$modsDir` / `$verJson` / `$libsRoot`
-> 默认指向作者本机目录，**你需要按自己的实例改**。
+> 并能读到它的 `versions/<版本>/<版本>.json` 和 `libraries/`，另外实例的 `mods/` 里要有
+> 对应版本的 Create（1.21.1 要 `create-1.21.1-6.0.10.jar`，1.20.1 要 `create-1.20.1-6.0.8.jar`）。
+> **路径不用改**：两个脚本都支持 `-McDir` / `-Instance`，不传就自己在
+> `%APPDATA%\.minecraft`、`~\.minecraft`、`D:\mc\.minecraft` 等常见位置里找带对应版本的实例。
 > 只想要能用的模组，用 Releases 里的 jar；想要 `./gradlew build`，本仓库暂不提供。
+
+```powershell
+.\build.ps1 -NoInstall                          # 自动找实例
+.\build.ps1 -McDir D:\mc\.minecraft -Instance 1.21.1-NeoForge
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build1201.ps1 -Instance 1.20.1-Forge
+```
+
+需要的工具：JDK 21（1.21.1 侧，`--release 21`）与 JDK 17 或更高（1.20.1 侧用 `--release 17` 出字节码；
+用 JDK 21 编 17 也行）。`java` / `javac` / `jar` 要在 PATH 上。
 
 两个坑（改脚本时别踩）：
 
 | 坑 | 现象 | 处理 |
 | --- | --- | --- |
-| 文件编码 | PowerShell 5.1 按 GBK 读 `.ps1`，中文注释被吞、报「意外的标记 `)`」 | 脚本必须存成 **UTF-8 with BOM**（被编辑器改成无 BOM 后要重新加回来） |
-| 中文路径 | `javac: 无效标志: ?C:\...\dsh文件夹\...` | 所有传给 `javac`/`jar` 的路径用**相对路径**，先 `Push-Location` 到工程根；`@sources.txt` 用 ASCII 写 |
+| 文件编码 | PowerShell 5.1 按 GBK 读 `.ps1`，中文注释被吞、报「意外的标记 `)`」 | 脚本必须存成 **UTF-8 with BOM**（被编辑器改成无 BOM 后要重新加回来；仓库里的 `edit` 类工具会吃掉 BOM） |
+| 中文路径 | `javac: 无效标志: ?C:\...\dsh文件夹\...` | 所有传给 `javac`/`jar` 的路径用**相对路径**，先 `Push-Location` 到工程根；`@sources.txt` 用 ASCII 写；`@argfile` 里反斜杠会被当转义符，要换成正斜杠 |
 
 ---
 
@@ -56,18 +66,19 @@ cd path\to\cms-blueprints
 .\build.ps1 -McsTest           # 联网自测：MCS 搜索→详情→下载→转 nbt→分割，外加 CMS 冒烟
 .\build.ps1 -ConvertTest       # 离线自测：转换 / 分割的往返一致性
 .\build.ps1 -CoverTest         # 离线自测：WebP 解码器注册与真封面解码
+.\build.ps1 -ShadeTest         # 离线自测：打包后的 jar 里，重定位过的解码器还能被 ImageIO 找到
 .\build.ps1 -Smoke             # 离线冒烟：CMS 的 CSRF→搜索→详情→下载
 ```
 
-产物：`build\schematicsinternet-1.21.1-0.1.0.jar`（约 713 KB / 441 class，内含 6 个 twelvemonkeys WebP 解码器 jar 与 256×256 图标），
+产物：`build\schematicsinternet-1.21.1-0.1.1.jar`（约 722 KB，内含**重定位后**的 6 个 twelvemonkeys WebP 解码器与 256×256 图标），
 安装目标 `$McDir\versions\<实例>\mods\`（安装前脚本会自动删掉旧的 `cmsblueprints-*.jar` / `blueprintnet-*.jar` / `schematicsinternet-*.jar`）。
 
 **只想用、不想编**：`dist/` 里放着预编译好的两个 jar，直接丢进 `mods/` 即可。
 
 | 文件 | 用于 |
 |---|---|
-| `dist\schematicsinternet-1.21.1-0.1.0.jar` | 1.21.1 + NeoForge 21.1.265 + Create 6.0.10 |
-| `dist\schematicsinternet-1.20.1-0.1.0.jar` | 1.20.1 + Forge 47.4.28 + Create 6.0.8 |
+| `dist\schematicsinternet-1.21.1-0.1.1.jar` | 1.21.1 + NeoForge 21.1.265 + Create 6.0.10 |
+| `dist\schematicsinternet-1.20.1-0.1.1.jar` | 1.20.1 + Forge 47.4.28 + Create 6.0.8 |
 
 最近一次 `-McsTest` 结果：
 
@@ -185,11 +196,14 @@ cms-blueprints/
 ├─ LICENSE / THIRD_PARTY_NOTICES.md 协议与第三方声明
 ├─ build.ps1                        1.21.1 NeoForge 构建脚本（javac + jar，若干 -XxxTest 开关）
 ├─ build1201.ps1                    1.20.1 Forge 构建脚本（编译 + 重映射 + 打包 + 安装）
-├─ lib/webp/*.jar                   twelvemonkeys 3.10.1 纯 Java WebP 解码器（打包时合进 jar）
-├─ tools/                           1.21.1 离线自测
+├─ lib/webp/*.jar                   twelvemonkeys 3.10.1 纯 Java WebP 解码器（构建期**重定位**后合进 jar）
+├─ tools/                           1.21.1 离线自测 + 构建期工具
+│  ├─ JarShade.java                 构建期：ASM 重定位 + 合并第三方 jar（见第 7 节 issue #1）
+│  ├─ ShadeCoverTest.java           重定位回归：对打包后的 jar 跑一次真 WebP 解码
 │  ├─ SmokeTest.java                CMS 离线冒烟
 │  ├─ ConvertTest.java              转换/分割往返一致性
 │  ├─ CoverTest.java                WebP 解码器
+│  ├─ OrientCheck.java              .litematic 坐标/朝向校验
 │  └─ McsTest.java                  MCS 联网全链路
 └─ src/main/
    ├─ java/dev/cmsbp/
@@ -268,14 +282,39 @@ cms-blueprints/
 - 转换只支持 **`.litematic` / `.schem`（Sponge v1/v2/v3）→ `.nbt`**；`.schematic`（MCEdit 数字 id）会明确报错；分割对四种格式都可用，产物全是 `.nbt`。
 - 游戏内 TLS 走 JDK 自己的 `HttpClient`（不是系统 schannel），curl 的 `CRYPT_E_REVOCATION_OFFLINE` 不会出现；公司网做 TLS 拦截时要在 `config` 里给代理。
 - 日志：`<实例目录>\logs\latest.log`，搜 `schematicsinternet`：
-  `cms-blueprints 0.1.0 已加载；配置 <路径>；蓝图目录 ...\schematics`
+  `schematicsinternet 0.1.1 已加载；配置 <路径>；蓝图目录 ...\schematics`
 - 界面里的错误写在面板底部状态行，网络异常截 90 字显示。
 
 ---
 
 ## 7. 更新记录
 
-- **0.1.0（本次）**
+- **0.1.1（本次）**
+  - **修：与自带 TwelveMonkeys 的模组共存时启动即崩（issue #1）**。NeoForge / Forge 会把每个 mod jar 当成
+    一个 JPMS 自动模块（模块名取自 jar 文件名），并把 jar 里的**所有包** export 出去。本模组以前把
+    6 个 twelvemonkeys jar **解包摊平**进 jar 根，于是 `com.twelvemonkeys.*` 变成了
+    `schematicsinternet` 模块导出的包；只要另一个模组也自带 TwelveMonkeys，两个模块就 export 同一个包，
+    模块层在建层阶段直接失败：
+    ```
+    java.lang.module.ResolutionException: Modules schematicsinternet and
+      com.twelvemonkeys.imageio.core export package com.twelvemonkeys.imageio.color to module …
+    ```
+    实测复现路径：**YACL（Yet Another Config Lib）** 以 jarjar 形式自带 TwelveMonkeys 3.12.0，
+    而 [Fragmentum](https://github.com/ObscuriaLithium/Fragmentum) 依赖 YACL；
+    [CreateBetterFPS](https://github.com/MoePus/CreateBetterFPS) 与它同装即崩。
+    把 jar 塞进 `META-INF/jarjar` 当依赖声明**并不能**绕过（FML 会把 jarjar 的 jar 一并算进本 mod 的
+    模块，实测照样崩）。所以改成**重定位**：`tools/JarShade.java` 在构建期用 ASM 把
+    `com.twelvemonkeys.**` 搬到 `dev.cmsbp.shaded.twelvemonkeys.**`，并同步改写
+    `META-INF/services` 里的 SPI 注册表。包名不再相撞，ImageIO 也照样能发现解码器。
+  - 新增回归测试 `build.ps1 -ShadeTest`：直接对**打包后的 jar** 跑一次真实 WebP 解码，
+    不用开游戏就能发现「重定位把 SPI 弄丢了」这类退步。
+  - **构建可移植**：两个脚本都不再写死 `D:\mc\...`。`build.ps1` / `build1201.ps1` 支持
+    `-McDir` / `-Instance`，不传就在 `%APPDATA%\.minecraft`、`~\.minecraft`、`D:\mc\.minecraft`
+    等常见位置里自动找带对应版本的实例；`build1201.ps1` 的 CyberGoggles 变成可选
+    （只影响重映射的继承链宽度，缺了也能编）。
+  - 修正 1.20.1 侧 `mods.toml` 里 Create 的依赖区间（原写 `[0.5.1,)`，实际要 6.0.8）。
+
+- **0.1.0**
   - 模组标识 `cmsblueprints` → `blueprintnet` → **`schematicsinternet`**（当前），显示名「机械动力：蓝图互联网」；配置文件随之改名
     `config/schematicsinternet.properties`（旧的 `blueprintnet.properties` / `cms-blueprints.properties` 首次启动会自动复制迁移）。
   - 修 `.litematic` 转换的**坐标映射错误**：原先把区域下标 0 当成 `Position` 那一格，而 Litematica 实际按
@@ -285,7 +324,7 @@ cms-blueprints/
   - 新增离线校验 `build.ps1 -OrientCheck`：转 nbt 后逐格比对，并额外统计「原样 / X 镜像 / Z 镜像」
     三种对位的命中率，用来第一时间发现镜像类错误。
 
-- **1.20.1 版补充（本次）**
+- **1.20.1 版补充**
   - 蓝图桌支持 `schematics/` 子目录：文件选择器旁新增文件夹按钮与目录下拉（见第 8 节）。
   - 蓝图桌内置 3D 预览：用 Create 自己的 `SchematicRenderer` 真 GL 渲染，可拖拽旋转、滚轮缩放。
   - 分割支持「竖直 / 水平 / 网格 + 数量」，产物自动进同名子目录。
@@ -293,7 +332,7 @@ cms-blueprints/
 ## 8. 1.20.1 Forge 版
 
 同一套源码另有一份 1.20.1 Forge 构建：`src1201/` + `build1201.ps1`，产物
-`build\1201\schematicsinternet-1.20.1-0.1.0.jar`，安装到 `$modsDir`（脚本顶部变量）。
+`build\1201\schematicsinternet-1.20.1-0.1.1.jar`，安装到 `$modsDir`（脚本顶部变量）。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build1201.ps1            # 编译 + 重映射 + 打包 + 安装
@@ -371,7 +410,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build1201.ps1 -CompileOnly
 |---|---|---|
 | Create | MIT | 运行时依赖；多方块控制器坐标重算的行为来自 `SchematicHandler` |
 | Create Cyber Goggles | MIT | 1.20.1 的子目录选择与 3D 预览按其思路重写 |
-| TwelveMonkeys ImageIO | BSD-3-Clause | WebP 解码器，以二进制形式打包进 jar |
+| TwelveMonkeys ImageIO | BSD-3-Clause | WebP 解码器；构建期经 ASM 重定位到 `dev.cmsbp.shaded.twelvemonkeys`，以二进制形式打包进 jar |
 
 模组图标为自制。
 
@@ -405,7 +444,7 @@ and oversized builds can be sliced into pieces.
 | Loader | NeoForge 21.1.265 | Forge 47.4.28 |
 | Create | 6.0.10 | 6.0.8 |
 | Java | 21 | 17 |
-| Jar | `dist/schematicsinternet-1.21.1-0.1.0.jar` | `dist/schematicsinternet-1.20.1-0.1.0.jar` |
+| Jar | `dist/schematicsinternet-1.21.1-0.1.1.jar` | `dist/schematicsinternet-1.20.1-0.1.1.jar` |
 
 **Create is mandatory. Schematics Internet itself is client-side** — the server does not need it.
 The 1.20.1 build sets `displayTest="IGNORE_ALL_VERSION"`, so having it installed won't stop you
@@ -517,12 +556,17 @@ requestIntervalMs=300
   and split but not converted.
 - **No Mixin.** The buttons are drawn and hit-tested by the mod rather than registered as real
   widgets, so they are mouse-only (no Tab focus).
+- The bundled WebP decoder is **relocated** to `dev.cmsbp.shaded.twelvemonkeys.**` (see 0.1.1 in the
+  changelog). This is what keeps the mod loadable next to other mods that bundle TwelveMonkeys
+  (`ResolutionException` … `export package com.twelvemonkeys…`).
 
 ## Building from source
 
 This project is built with `javac` + `jar` instead of Gradle (see section 1 above for the reason).
-`build.ps1` / `build1201.ps1` read paths from a local Minecraft instance — edit `$McDir`,
-`$modsDir`, `$verJson` and `$libsRoot` at the top of those scripts first.
+`build.ps1` / `build1201.ps1` derive the classpath from a local Minecraft instance. They no longer
+hardcode paths: pass `-McDir` / `-Instance`, or let them auto-discover an instance under
+`%APPDATA%\.minecraft`, `~\.minecraft` or `D:\mc\.minecraft`. The instance's `mods/` must contain the
+matching Create (`create-1.21.1-6.0.10.jar` / `create-1.20.1-6.0.8.jar`).
 Most people should just use the prebuilt jars in `dist/`.
 
 ## License

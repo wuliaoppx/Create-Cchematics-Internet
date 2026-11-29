@@ -9,7 +9,7 @@ import net.minecraftforge.fml.common.Mod;
 public final class CmsBlueprints {
 
     public static final String MODID = "schematicsinternet";
-    public static final String VERSION = "0.1.0";
+    public static final String VERSION = "0.1.1";
     public static final Logger LOG = LoggerFactory.getLogger(MODID);
 
     public CmsBlueprints() {
