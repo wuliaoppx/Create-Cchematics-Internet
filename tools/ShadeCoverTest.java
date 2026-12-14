@@ -1,4 +1,6 @@
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.MemoryCacheImageInputStream;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.nio.file.Files;
@@ -17,21 +19,30 @@ import java.nio.file.Path;
 public final class ShadeCoverTest {
 
     public static void main(String[] args) throws Exception {
-        System.out.println("ImageIO 的 WebP Reader：");
-        ImageIO.getImageReadersByFormatName("webp")
-                .forEachRemaining(r -> System.out.println("  " + r.getClass().getName()));
+        if (args.length != 1) {
+            throw new IllegalArgumentException("用法: ShadeCoverTest <webp 文件>");
+        }
+        var readers = ImageIO.getImageReadersByFormatName("webp");
+        while (readers.hasNext()) {
+            ImageReader reader = readers.next();
+            if (reader.getClass().getName().equals("dev.cmsbp.shaded.twelvemonkeys.imageio.plugins.webp.WebPImageReader")) {
+                decode(reader, Path.of(args[0]));
+                return;
+            }
+            reader.dispose();
+        }
+        throw new IllegalStateException("ImageIO 未发现重定位后的 WebP 解码器");
+    }
 
-        if (args.length == 0) {
-            System.out.println("用法: ShadeCoverTest <webp 文件>");
-            System.exit(2);
+    private static void decode(ImageReader reader, Path image) throws Exception {
+        byte[] data = Files.readAllBytes(image);
+        try (var input = new MemoryCacheImageInputStream(new ByteArrayInputStream(data))) {
+            reader.setInput(input);
+            BufferedImage bi = reader.read(0);
+            System.out.println(reader.getClass().getName() + " 解码成功：" + bi.getWidth() + "x" + bi.getHeight()
+                    + " 首像素=" + Integer.toHexString(bi.getRGB(0, 0)));
+        } finally {
+            reader.dispose();
         }
-        byte[] data = Files.readAllBytes(Path.of(args[0]));
-        BufferedImage bi = ImageIO.read(new ByteArrayInputStream(data));
-        if (bi == null) {
-            System.out.println("!! 解码失败（重定位后 SPI 没生效？）");
-            System.exit(1);
-        }
-        System.out.println("解码成功：" + bi.getWidth() + "x" + bi.getHeight()
-                + " 首像素=" + Integer.toHexString(bi.getRGB(0, 0)));
     }
 }

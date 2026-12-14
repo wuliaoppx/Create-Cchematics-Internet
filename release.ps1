@@ -1,17 +1,17 @@
-﻿# 推送仓库并发布 GitHub Release（v0.1.0）
+﻿# 推送仓库并发布指定版本的 GitHub Release
 #
 # 用法（在本目录下执行 PowerShell）：
-#   .\release.ps1                     只推代码和 tag
-#   .\release.ps1 -Release            顺带用 GitHub API 建 Release 并上传两个 jar
+#   .\release.ps1 -Tag v0.1.1          只推代码和 tag
+#   .\release.ps1 -Tag v0.1.1 -Release 同时发布对应版本的两个 jar
 #
 # 建 Release 需要 token（classic 勾 repo，或 fine-grained 给 Contents: Read and write）：
 #   $env:GITHUB_TOKEN = "ghp_xxx"
-#   .\release.ps1 -Release
+#   .\release.ps1 -Tag v0.1.1 -Release
 #
 # 只用 git 推送时，Git Credential Manager 会自己弹登录窗口，不需要 token。
 
 param(
-    [string]$Tag = "v0.1.0",
+    [Parameter(Mandatory)][ValidatePattern('^v[0-9]+\.[0-9]+\.[0-9]+$')][string]$Tag,
     [switch]$Release,
     [string]$Token = $env:GITHUB_TOKEN,
     [string]$Proxy = ""
@@ -20,6 +20,18 @@ param(
 $ErrorActionPreference = "Stop"
 $repo = "wuliaoppx/Create-Cchematics-Internet"
 $root = $PSScriptRoot
+$version = $Tag.Substring(1)
+
+if ($Release) {
+    if (-not $Token) { throw '请先设置 GITHUB_TOKEN' }
+    $notesFile = Join-Path $root "RELEASE-NOTES-$Tag.md"
+    $notes = [System.IO.File]::ReadAllText($notesFile, [System.Text.Encoding]::UTF8)
+    $releaseJars = foreach ($minecraft in '1.20.1', '1.21.1') {
+        $jar = Get-Item -LiteralPath (Join-Path $root "dist/schematicsinternet-$minecraft-$version.jar")
+        & (Join-Path $root 'tools/VerifyWebpJar.ps1') -Path $jar.FullName -Version $version
+        $jar
+    }
+}
 
 Write-Host "==> 1/4 代理与远程" -ForegroundColor Cyan
 if ($Proxy) {
@@ -47,13 +59,12 @@ if ($LASTEXITCODE -ne 0) { throw "tag 推送失败" }
 if (-not $Release) {
     Write-Host ""
     Write-Host "代码与 tag 已推。" -ForegroundColor Green
-    Write-Host "要建 Release：设好 `$env:GITHUB_TOKEN 后重跑  .\release.ps1 -Release" -ForegroundColor Yellow
+    Write-Host "要建 Release：设好 `$env:GITHUB_TOKEN 后重跑  .\release.ps1 -Tag $Tag -Release" -ForegroundColor Yellow
     Write-Host "（或在网页 https://github.com/$repo/releases/new 手动上传 dist\ 里的两个 jar）"
     return
 }
 
 Write-Host "==> 4/4 建 Release 并上传 jar" -ForegroundColor Cyan
-if (-not $Token) { throw "缺少 token：`$env:GITHUB_TOKEN = 'ghp_xxx'" }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $headers = @{
     Authorization          = "Bearer $Token"
@@ -61,11 +72,6 @@ $headers = @{
     "User-Agent"           = "schematicsinternet-release-script"
     "X-GitHub-Api-Version" = "2022-11-28"
 }
-$notesFile = Join-Path $root ("RELEASE-NOTES-" + $Tag + ".md")
-if (-not (Test-Path $notesFile)) { throw "找不到 release 说明：$notesFile" }
-# 用 .NET 显式按 UTF-8 读：Get-Content -Raw -Encoding UTF8 在 Windows PowerShell 5.1 上
-# 处理中文正文时会把内容塞成 JSON 字符串后触发 422（GitHub 认为 body 非法）。
-$notes = [System.IO.File]::ReadAllText($notesFile, [System.Text.Encoding]::UTF8)
 $payload = "{""tag_name"":$(ConvertTo-Json $Tag),""target_commitish"":""main""," +
            """name"":$(ConvertTo-Json ("schematicsinternet " + $Tag.TrimStart('v')))," +
            """draft"":false,""prerelease"":false,""body"":$(ConvertTo-Json $notes)}"
@@ -82,8 +88,8 @@ try {
 Write-Host "Release: $($rel.html_url)" -ForegroundColor Green
 
 $uploadBase = ($rel.upload_url -replace "\{\?name,label\}", "")
-foreach ($jar in Get-ChildItem (Join-Path $root "dist") -Filter "schematicsinternet-*.jar") {
-    $uri = "$uploadBase?name=$([uri]::EscapeDataString($jar.Name))"
+foreach ($jar in $releaseJars) {
+    $uri = "${uploadBase}?name=$([uri]::EscapeDataString($jar.Name))"
     Write-Host "  上传 $($jar.Name)（$([math]::Round($jar.Length/1KB,1)) KB）"
     $h = $headers.Clone()
     $h["Content-Type"] = "application/java-archive"

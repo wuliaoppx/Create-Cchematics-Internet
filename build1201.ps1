@@ -19,7 +19,8 @@ $srcDir = Join-Path $root "src1201\java"
 $resDir = Join-Path $root "src1201\resources"
 $classesDir = Join-Path $m1201 "classes"
 $toolClasses = Join-Path $m1201 "tools-classes"
-$jarName = "schematicsinternet-1.20.1-0.1.1.jar"
+$versionName = "0.1.2"
+$jarName = "schematicsinternet-1.20.1-$versionName.jar"
 $jarPath = Join-Path $m1201 $jarName
 
 # ---------- 0. 定位实例（不再硬编码 D:\mc） ----------
@@ -236,26 +237,19 @@ Copy-Item (Join-Path $resDir "*") $stage -Recurse -Force
 #     注意：这一步必须在 Reobf 之后，否则搬过名的类还得再过一遍重映射。
 $shadeFrom = "com.twelvemonkeys"
 $shadeTo = "dev.cmsbp.shaded.twelvemonkeys"
-$webpJars1201 = Get-ChildItem (Join-Path $root "lib\webp") -Filter *.jar
-if ($webpJars1201.Count -gt 0) {
-    $toolsOut = Join-Path $m1201 "tools-classes"
-    New-Item -ItemType Directory -Force -Path $toolsOut | Out-Null
-    & $javac -encoding UTF-8 --release 17 -nowarn -proc:none -cp ($asmJars -join ";") `
-        -d $toolsOut (Join-Path $root "tools\JarShade.java")
-    if ($LASTEXITCODE -ne 0) { throw "JarShade 编译失败" }
-    $shaded = Join-Path $m1201 "shaded.jar"
-    & $java -cp (@($toolsOut) + $asmJars -join ";") buildtools.JarShade `
-        (Join-Path $root "lib\webp") $stage $shaded $shadeFrom $shadeTo
-    if ($LASTEXITCODE -ne 0) { throw "JarShade 合并失败" }
-    Remove-Item $stage -Recurse -Force
-    New-Item -ItemType Directory -Force -Path $stage | Out-Null
-    Extract-Jar $shaded $stage
-    Remove-Item $shaded -Force
-    # 重定位后的类名是 dev.cmsbp.shaded.*，与 SRG 重映射无关；再补一次 resources
-    Copy-Item (Join-Path $resDir "*") $stage -Recurse -Force
-} else {
-    Write-Warning "lib\webp 里没有解码器 jar，封面图将无法显示"
-}
+$toolsOut = Join-Path $m1201 "tools-classes"
+New-Item -ItemType Directory -Force -Path $toolsOut | Out-Null
+& $javac -encoding UTF-8 --release 17 -nowarn -proc:none -cp ($asmJars -join ";") `
+    -d $toolsOut (Join-Path $root "tools\JarShade.java")
+if ($LASTEXITCODE -ne 0) { throw "JarShade 编译失败" }
+$shaded = Join-Path $m1201 "shaded.jar"
+& $java -cp (@($toolsOut) + $asmJars -join ";") buildtools.JarShade `
+    (Join-Path $root "lib\webp") $stage $shaded $shadeFrom $shadeTo
+if ($LASTEXITCODE -ne 0) { throw "JarShade 合并失败" }
+Remove-Item $stage -Recurse -Force
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
+Extract-Jar $shaded $stage
+Remove-Item $shaded -Force
 
 # 4.4 去掉 jar 里不该有的签名/元信息
 Get-ChildItem $stage -Recurse -Filter "*.SF" | Remove-Item -Force
@@ -284,6 +278,7 @@ try {
     $zip.Dispose()
 }
 
+& (Join-Path $root 'tools/VerifyWebpJar.ps1') -Path $jarPath -Version $versionName
 $size = "{0:N1} KB" -f ((Get-Item $jarPath).Length / 1KB)
 $jarClasses = (& jar tf $jarPath | Select-String -Pattern '\.class$').Count
 $hash = (Get-FileHash $jarPath -Algorithm SHA256).Hash

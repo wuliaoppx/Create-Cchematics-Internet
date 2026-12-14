@@ -70,15 +70,15 @@ cd path\to\cms-blueprints
 .\build.ps1 -Smoke             # 离线冒烟：CMS 的 CSRF→搜索→详情→下载
 ```
 
-产物：`build\schematicsinternet-1.21.1-0.1.1.jar`（约 722 KB，内含**重定位后**的 6 个 twelvemonkeys WebP 解码器与 256×256 图标），
+产物：`build\schematicsinternet-1.21.1-0.1.2.jar`（约 722 KB，内含重定位后的 TwelveMonkeys WebP 解码器与 256×256 图标），
 安装目标 `$McDir\versions\<实例>\mods\`（安装前脚本会自动删掉旧的 `cmsblueprints-*.jar` / `blueprintnet-*.jar` / `schematicsinternet-*.jar`）。
 
 **只想用、不想编**：`dist/` 里放着预编译好的两个 jar，直接丢进 `mods/` 即可。
 
 | 文件 | 用于 |
 |---|---|
-| `dist\schematicsinternet-1.21.1-0.1.1.jar` | 1.21.1 + NeoForge 21.1.265 + Create 6.0.10 |
-| `dist\schematicsinternet-1.20.1-0.1.1.jar` | 1.20.1 + Forge 47.4.28 + Create 6.0.8 |
+| `dist\schematicsinternet-1.21.1-0.1.2.jar` | 1.21.1 + NeoForge 21.1.265 + Create 6.0.10 |
+| `dist\schematicsinternet-1.20.1-0.1.2.jar` | 1.20.1 + Forge 47.4.28 + Create 6.0.8 |
 
 最近一次 `-McsTest` 结果：
 
@@ -277,20 +277,25 @@ cms-blueprints/
 
 ## 6. 已知限制 / 排错
 
+- 启动日志若同时出现 `Modules schematicsinternet and com.twelvemonkeys…` 与 `ResolutionException`，请检查该实例的 `mods/` 是否还有 0.1.0。移除旧 JAR，并保留与游戏版本匹配的 0.1.1 或更新版。YACL 可以继续安装。启动器可能显示简化过的文件名，以日志中的模组版本为准。[下载最新版](https://github.com/wuliaoppx/Create-Cchematics-Internet/releases/latest)
 - **加载依赖 Create 内部 API**（`CreateClient.SCHEMATIC_SENDER`、`CreatePaths.SCHEMATICS_DIR`、`AllGuiTextures.SCHEMATIC_SLOT`），已锁 6.0.10；Create 大版本变了要重编。
 - 入口按钮只对 `SchematicTableScreen` 生效。
 - `3D` 预览：**1.20.1 版内置**（见第 8 节）；**1.21.1 版需要装 CyberGoggles**，`PreviewBridge` 反射探测，缺它时自动跳过该档。
 - 转换只支持 **`.litematic` / `.schem`（Sponge v1/v2/v3）→ `.nbt`**；`.schematic`（MCEdit 数字 id）会明确报错；分割对四种格式都可用，产物全是 `.nbt`。
 - 游戏内 TLS 走 JDK 自己的 `HttpClient`（不是系统 schannel），curl 的 `CRYPT_E_REVOCATION_OFFLINE` 不会出现；公司网做 TLS 拦截时要在 `config` 里给代理。
 - 日志：`<实例目录>\logs\latest.log`，搜 `schematicsinternet`：
-  `schematicsinternet 0.1.1 已加载；配置 <路径>；蓝图目录 ...\schematics`
+  `schematicsinternet 0.1.2 loaded`
 - 界面里的错误写在面板底部状态行，网络异常截 90 字显示。
 
 ---
 
 ## 7. 更新记录
 
-- **0.1.1（本次）**
+- **0.1.2**
+  - 两个构建脚本都会检查成品的包名、WebP 服务注册和模组版本。发布脚本要求显式传入 `-Tag`，并在上传前校验该版本的两个 JAR。
+  - WebP 回归测试验证重定位后的解码器本身能解码封面。
+
+- **0.1.1**
   - **修：与自带 TwelveMonkeys 的模组共存时启动即崩（issue #1）**。NeoForge / Forge 会把每个 mod jar 当成
     一个 JPMS 自动模块（模块名取自 jar 文件名），并把 jar 里的**所有包** export 出去。本模组以前把
     6 个 twelvemonkeys jar **解包摊平**进 jar 根，于是 `com.twelvemonkeys.*` 变成了
@@ -300,11 +305,9 @@ cms-blueprints/
     java.lang.module.ResolutionException: Modules schematicsinternet and
       com.twelvemonkeys.imageio.core export package com.twelvemonkeys.imageio.color to module …
     ```
-    实测复现路径：**YACL（Yet Another Config Lib）** 以 jarjar 形式自带 TwelveMonkeys 3.12.0，
-    而 [Fragmentum](https://github.com/ObscuriaLithium/Fragmentum) 依赖 YACL；
-    [CreateBetterFPS](https://github.com/MoePus/CreateBetterFPS) 与它同装即崩。
-    把 jar 塞进 `META-INF/jarjar` 当依赖声明**并不能**绕过（FML 会把 jarjar 的 jar 一并算进本 mod 的
-    模块，实测照样崩）。所以改成**重定位**：`tools/JarShade.java` 在构建期用 ASM 把
+    [YACL](https://modrinth.com/mod/yacl) 3.6.6 自带 TwelveMonkeys 3.12.0。用 Create、YACL 和本模组，
+    在 NeoForge 21.1.268 和 Forge 47.4.29 上均复现了 0.1.0 的启动崩溃，并验证了 0.1.1 可以加载。
+    模块解析发生在模组代码运行之前，因此打包时就要隔离包名。`tools/JarShade.java` 在构建期用 ASM 把
     `com.twelvemonkeys.**` 搬到 `dev.cmsbp.shaded.twelvemonkeys.**`，并同步改写
     `META-INF/services` 里的 SPI 注册表。包名不再相撞，ImageIO 也照样能发现解码器。
   - 新增回归测试 `build.ps1 -ShadeTest`：直接对**打包后的 jar** 跑一次真实 WebP 解码，
@@ -338,7 +341,7 @@ cms-blueprints/
 ## 8. 1.20.1 Forge 版
 
 同一套源码另有一份 1.20.1 Forge 构建：`src1201/` + `build1201.ps1`，产物
-`build\1201\schematicsinternet-1.20.1-0.1.1.jar`，安装到 `$modsDir`（脚本顶部变量）。
+`build\1201\schematicsinternet-1.20.1-0.1.2.jar`，安装到 `$modsDir`（脚本顶部变量）。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build1201.ps1            # 编译 + 重映射 + 打包 + 安装
@@ -461,7 +464,7 @@ and oversized builds can be sliced into pieces.
 | Loader | NeoForge 21.1.265 | Forge 47.4.28 |
 | Create | 6.0.10 | 6.0.8 |
 | Java | 21 | 17 |
-| Jar | `dist/schematicsinternet-1.21.1-0.1.1.jar` | `dist/schematicsinternet-1.20.1-0.1.1.jar` |
+| Jar | `dist/schematicsinternet-1.21.1-0.1.2.jar` | `dist/schematicsinternet-1.20.1-0.1.2.jar` |
 
 **Create is mandatory. Schematics Internet itself is client-side** — the server does not need it.
 The 1.20.1 build sets `displayTest="IGNORE_ALL_VERSION"`, so having it installed won't stop you

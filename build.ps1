@@ -27,7 +27,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $proj = $PSScriptRoot
-$versionName = "0.1.1"
+$versionName = "0.1.2"
 $jarName = "schematicsinternet-1.21.1-$versionName.jar"
 
 # 第三方库的私有包前缀：TwelveMonkeys 的类会被搬到这里，避免与其他模组自带的副本撞包
@@ -123,7 +123,7 @@ Write-Host "  catnip ：从 $($create.Name) 解出 $(Split-Path $ponderOut -Leaf
 # WebP 解码器（twelvemonkeys 纯 Java）：编译期进 classpath，打包期**重定位**后合进 mod jar
 $webpJars = Get-ChildItem (Join-Path $proj "lib\webp") -Filter *.jar -ErrorAction SilentlyContinue | Sort-Object Name
 foreach ($w in $webpJars) { $cp.Add($w.FullName) }
-if ($webpJars.Count -eq 0) { Write-Host "警告：lib\webp 里没有解码器 jar，站点封面图将无法显示" -ForegroundColor Yellow }
+if ($webpJars.Count -eq 0) { Fail "lib\webp 缺少 WebP 解码器 jar" }
 
 # 重定位用的 ASM（编译 tools/JarShade.java 与运行它）
 $asmJars = @()
@@ -191,21 +191,14 @@ try {
     #   java.lang.module.ResolutionException: Modules schematicsinternet and
     #   com.twelvemonkeys.imageio.core export package com.twelvemonkeys.imageio.color ...
     # 所以这里改成「重定位合并」：把类搬到 dev/cmsbp/shaded/twelvemonkeys 下，包名不再相撞。
-    if ($webpJars.Count -gt 0) {
-        Remove-Item "build\tools" -Recurse -Force -ErrorAction SilentlyContinue
-        New-Item -ItemType Directory -Path "build\tools" -Force | Out-Null
-        & javac -encoding UTF-8 --release 17 -nowarn -proc:none -classpath $asmCp `
-            -d "build/tools" "tools/JarShade.java"
-        if ($LASTEXITCODE -ne 0) { Fail "JarShade 编译失败" }
-        & java -classpath "$asmCp;build\tools" buildtools.JarShade `
-            "lib\webp" "build\classes" "build\$jarName" $shadeFrom $shadeTo
-        if ($LASTEXITCODE -ne 0) { Fail "JarShade 合并失败" }
-    } else {
-        Write-Host "  警告：跳过了 WebP 解码器合并，封面图将无法显示" -ForegroundColor Yellow
-        Remove-Item "build\$jarName" -Force -ErrorAction SilentlyContinue
-        & jar --create --file "build/$jarName" -C "build/classes" .
-        if ($LASTEXITCODE -ne 0) { Fail "jar 打包失败" }
-    }
+    New-Item -ItemType Directory -Path "build\tools" -Force | Out-Null
+    & javac -encoding UTF-8 --release 17 -nowarn -proc:none -classpath $asmCp `
+        -d "build/tools" "tools/JarShade.java"
+    if ($LASTEXITCODE -ne 0) { Fail "JarShade 编译失败" }
+    & java -classpath "$asmCp;build\tools" buildtools.JarShade `
+        "lib\webp" "build\classes" "build\$jarName" $shadeFrom $shadeTo
+    if ($LASTEXITCODE -ne 0) { Fail "JarShade 合并失败" }
+    & "./tools/VerifyWebpJar.ps1" -Path "build/$jarName" -Version $versionName
 
     $classCount = (Get-ChildItem "build\classes" -Recurse -Filter *.class).Count
     $size = [math]::Round((Get-Item "build\$jarName").Length / 1KB, 1)
